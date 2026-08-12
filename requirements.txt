@@ -1,0 +1,28 @@
+fastapi
+uvicorn
+requests
+pandas
+numpy
+geopandas
+rasterio
+# gdal can be tricky to install via pip on windows, but we include it per requirements
+# shapely
+folium
+leafmap
+pyproj
+scikit-learn
+xgboost
+lightgbm
+joblib
+SQLAlchemy
+# GeoAlchemy2 requires PostGIS, we are using SQLite for now but we'll include it.
+GeoAlchemy2
+opencv-python-headless
+Pillow
+matplotlib
+plotly
+reportlab
+pydantic
+python-dotenv
+aiohttp
+python-multipart

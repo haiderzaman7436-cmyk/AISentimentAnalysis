@@ -1,0 +1,445 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI Soil Intelligence Platform - ArcGIS</title>
+    <!-- Bootstrap CSS -->
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <!-- ArcGIS CSS (Dark Theme) -->
+    <link rel="stylesheet" href="https://js.arcgis.com/4.29/esri/themes/dark/main.css" />
+    <!-- Font Awesome -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <!-- Custom CSS -->
+    <style>
+        body,
+        html {
+            height: 100%;
+            margin: 0;
+            padding: 0;
+            font-family: 'Inter', sans-serif;
+            background-color: #121212;
+            color: #fff;
+            overflow: hidden;
+        }
+
+        #map {
+            height: 100vh;
+            width: 100%;
+            position: absolute;
+            top: 0;
+            left: 0;
+            z-index: 1;
+        }
+
+        #main-panel {
+            position: absolute;
+            z-index: 1000;
+            background: rgba(255, 255, 255, 0.95);
+            backdrop-filter: blur(10px);
+            border-radius: 12px;
+            border: 1px solid rgba(0, 0, 0, 0.1);
+            padding: 20px;
+            color: #333;
+            box-shadow: 0 8px 32px rgba(0, 0, 0, 0.15);
+            max-height: 90vh;
+            overflow-y: auto;
+            top: 20px;
+            right: 20px;
+            width: 400px;
+        }
+
+        #search-container {
+            margin-bottom: 15px;
+            width: 100%;
+        }
+
+        .glass-btn {
+            background: rgba(0, 0, 0, 0.05);
+            border: 1px solid rgba(0, 0, 0, 0.1);
+            color: #333;
+            transition: 0.3s;
+        }
+
+        .glass-btn:hover {
+            background: rgba(0, 0, 0, 0.1);
+            color: #333;
+        }
+
+        .metric-card {
+            background: rgba(0, 0, 0, 0.04);
+            border-radius: 8px;
+            padding: 10px;
+            margin-bottom: 10px;
+            text-align: center;
+            border: 1px solid rgba(0, 0, 0, 0.05);
+        }
+
+        .loading-overlay {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0, 0, 0, 0.8);
+            z-index: 2000;
+            display: none;
+            justify-content: center;
+            align-items: center;
+            flex-direction: column;
+        }
+
+        .spinner-border {
+            width: 3rem;
+            height: 3rem;
+            color: #4CAF50;
+        }
+        
+        /* Adjust ArcGIS UI elements */
+        .esri-ui-top-left { margin-top: 20px; margin-left: 20px; } 
+    </style>
+</head>
+
+<body>
+
+    <!-- Map Container -->
+    <div id="map"></div>
+
+    <!-- Right Side Main Panel -->
+    <div id="main-panel">
+        <h4 class="mb-2"><i class="fa-solid fa-leaf text-success"></i> Soil AI Platform</h4>
+        <div class="text-secondary small mb-3">Powered by ArcGIS 3D</div>
+        
+        <!-- ArcGIS Search goes here -->
+        <div id="search-container"></div>
+        
+        <p class="text-secondary small mb-0" id="intro-text">
+            Use the tools on the left to draw a field or track your GPS. You can also search above or simply click anywhere on the 3D globe to analyze the soil.
+        </p>
+
+        <!-- Analysis Results (Hidden initially) -->
+        <div id="results-container" style="display: none; margin-top: 20px; border-top: 1px solid rgba(0,0,0,0.1); padding-top: 15px;">
+            <div class="d-flex justify-content-between align-items-center mb-3">
+                <h5 class="mb-0">Analysis Results</h5>
+                <button class="btn btn-sm glass-btn" onclick="document.getElementById('results-container').style.display='none'; document.getElementById('intro-text').style.display='block';"><i class="fa-solid fa-xmark"></i></button>
+            </div>
+            <div id="results-content"></div>
+            <div class="mt-4"><canvas id="soilChart" height="200"></canvas></div>
+            <button id="download-btn" class="btn btn-success w-100 mt-3" onclick="downloadReport()"><i class="fa-solid fa-file-pdf"></i> Download Full Report</button>
+        </div>
+    </div>
+
+    <!-- Loading Overlay -->
+    <div class="loading-overlay" id="loading">
+        <div class="spinner-border mb-3" role="status"></div>
+        <h5 id="loading-text">Analyzing Soil...</h5>
+        <p class="text-muted" id="loading-sub">Fetching Data...</p>
+    </div>
+
+    <!-- Scripts -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://js.arcgis.com/4.29/"></script>
+    
+    <script>
+        let latestData = null;
+        let soilChart = null;
+
+        // Initialize ArcGIS Maps SDK
+        require([
+            "esri/Map",
+            "esri/views/SceneView",
+            "esri/layers/GraphicsLayer",
+            "esri/widgets/Sketch",
+            "esri/widgets/Search",
+            "esri/widgets/Locate",
+            "esri/widgets/BasemapGallery",
+            "esri/widgets/Expand",
+            "esri/Graphic"
+        ], function(Map, SceneView, GraphicsLayer, Sketch, Search, Locate, BasemapGallery, Expand, Graphic) {
+
+            // Graphics layer for drawing fields
+            const graphicsLayer = new GraphicsLayer();
+
+            // Create the Map (3D Globe with Satellite and World Elevation)
+            const map = new Map({
+                basemap: "satellite",
+                ground: "world-elevation",
+                layers: [graphicsLayer]
+            });
+
+            // Create the SceneView
+            const view = new SceneView({
+                container: "map",
+                map: map,
+                camera: {
+                    position: {
+                        longitude: 74.1883,
+                        latitude: 31.0, // tilted view
+                        z: 200000 // elevation in meters
+                    },
+                    heading: 0,
+                    tilt: 45
+                }
+            });
+
+            // Add Basemap Gallery (Multiple landform types)
+            const basemapGallery = new BasemapGallery({
+                view: view
+            });
+            const bgExpand = new Expand({
+                view: view,
+                content: basemapGallery,
+                expandIcon: "basemap",
+                expanded: false,
+                expandTooltip: "Switch Base Map"
+            });
+            view.ui.add(bgExpand, "bottom-left");
+
+            // Add Search Widget to the custom HTML panel on the right
+            const searchWidget = new Search({
+                view: view,
+                container: "search-container"
+            });
+
+            // Listen for search completion to run analysis automatically
+            searchWidget.on("select-result", function(event) {
+                const lat = event.result.feature.geometry.latitude;
+                const lon = event.result.feature.geometry.longitude;
+                runAnalysis(lat, lon);
+            });
+
+            // Add Locate Widget (GPS) to the map top-left
+            const locateWidget = new Locate({
+                view: view,
+                useHeadingEnabled: false,
+                goToOverride: function(view, options) {
+                    options.target.scale = 1500;
+                    return view.goTo(options.target);
+                }
+            });
+            view.ui.add(locateWidget, "top-left");
+
+            // Add Sketch Widget for Drawing Fields
+            const sketch = new Sketch({
+                layer: graphicsLayer,
+                view: view,
+                creationMode: "update", // auto-selects upon creation
+                availableCreateTools: ["polygon", "rectangle", "point"]
+            });
+            view.ui.add(sketch, "top-left");
+
+            // Handle Map Clicks
+            view.on("click", function(event) {
+                // Ignore click if user is drawing or clicking a graphic
+                view.hitTest(event).then(function(response) {
+                    if (response.results.length > 0 && response.results[0].graphic.layer === graphicsLayer) {
+                        return; // Clicked on a drawn shape, let Sketch handle it
+                    }
+                    
+                    // Clear previous drawings
+                    graphicsLayer.removeAll();
+                    
+                    const lat = event.mapPoint.latitude;
+                    const lon = event.mapPoint.longitude;
+                    
+                    // Add a simple point marker
+                    const pointGraphic = new Graphic({
+                        geometry: event.mapPoint,
+                        symbol: {
+                            type: "simple-marker",
+                            color: [76, 175, 80], // Green
+                            outline: { color: [255, 255, 255], width: 2 },
+                            size: "12px"
+                        }
+                    });
+                    graphicsLayer.add(pointGraphic);
+
+                    runAnalysis(lat, lon);
+                });
+            });
+
+            // Handle Sketch Completion
+            sketch.on("create", function(event) {
+                if (event.state === "complete") {
+                    const geometry = event.graphic.geometry;
+                    
+                    // Calculate center (approximate centroid for analysis)
+                    let lat, lon;
+                    if (geometry.type === "polygon") {
+                        const extent = geometry.extent;
+                        lat = extent.center.latitude;
+                        lon = extent.center.longitude;
+                    } else if (geometry.type === "point") {
+                        lat = geometry.latitude;
+                        lon = geometry.longitude;
+                    }
+
+                    // Leave only the newly created shape
+                    graphicsLayer.removeAll();
+                    graphicsLayer.add(event.graphic);
+                    
+                    if(lat && lon) {
+                        runAnalysis(lat, lon);
+                    }
+                }
+            });
+
+        }); // End ArcGIS Require
+
+        async function runAnalysis(lat, lon) {
+            document.getElementById('loading').style.display = 'flex';
+            
+            const steps = ["Fetching ArcGIS Elevation...", "Querying ISRIC SoilGrids...", "Analyzing Live Satellite Data...", "Running Machine Learning Models..."];
+            let step = 0;
+            const interval = setInterval(() => {
+                if (step < steps.length) {
+                    document.getElementById('loading-sub').innerText = steps[step];
+                    step++;
+                }
+            }, 800);
+
+            try {
+                const response = await fetch('/api/v1/predict', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ lat: lat, lon: lon })
+                });
+
+                const data = await response.json();
+                latestData = data;
+
+                setTimeout(() => {
+                    clearInterval(interval);
+                    document.getElementById('loading').style.display = 'none';
+                    displayResults(data, lat, lon);
+                }, steps.length * 800);
+
+            } catch (error) {
+                console.error(error);
+                clearInterval(interval);
+                document.getElementById('loading').style.display = 'none';
+                alert("An error occurred during analysis.");
+            }
+        }
+
+        function displayResults(data, lat, lon) {
+            document.getElementById('intro-text').style.display = 'none';
+            document.getElementById('results-container').style.display = 'block';
+
+            const f = data.features;
+            const p = data.predictions;
+            const gee = data.gee_imagery;
+            
+            let geeHtml = '';
+            if (gee && gee.thumbnail_url) {
+                geeHtml = `
+                    <div class="mt-3 mb-3 text-center">
+                        <div class="small text-secondary mb-1">Live Satellite Capture (Google Earth Engine)</div>
+                        <img src="${gee.thumbnail_url}" class="img-fluid rounded border border-secondary" style="max-height: 180px; width: 100%; object-fit: cover;" alt="Live Satellite Capture">
+                        <div class="small text-success mt-1">NDVI (Vegetation Index): <b>${gee.ndvi}</b></div>
+                    </div>
+                `;
+            } else if (gee && gee.error) {
+                geeHtml = `
+                    <div class="alert alert-warning small py-1 mt-2 mb-2">
+                        <i class="fa-solid fa-triangle-exclamation"></i> GEE Error: Requires Authentication (Check terminal)
+                    </div>
+                `;
+            }
+
+            const html = `
+                ${geeHtml}
+                <div class="row">
+                    <div class="col-6">
+                        <div class="metric-card">
+                            <div class="small text-secondary">Coordinates</div>
+                            <div style="font-size: 0.9rem;" class="fw-bold">${lat.toFixed(4)}, ${lon.toFixed(4)}</div>
+                        </div>
+                    </div>
+                    <div class="col-6">
+                        <div class="metric-card">
+                            <div class="small text-secondary">Predicted Soil</div>
+                            <div class="text-warning fw-bold">${p.soil_type}</div>
+                        </div>
+                    </div>
+                    <div class="col-6">
+                        <div class="metric-card">
+                            <div class="small text-secondary">Recommendation</div>
+                            <div class="text-success fw-bold">${p.recommended_crop}</div>
+                            <div style="font-size: 0.7rem;" class="text-secondary">Confidence: ${(p.confidence_score * 100).toFixed(0)}%</div>
+                        </div>
+                    </div>
+                    <div class="col-6">
+                        <div class="metric-card">
+                            <div class="small text-secondary">Elevation</div>
+                            <div class="text-info fw-bold">${f.elevation || 'N/A'} m</div>
+                        </div>
+                    </div>
+                </div>
+            `;
+
+            document.getElementById('results-content').innerHTML = html;
+
+            const getVal = (val) => val || 0;
+            const ctx = document.getElementById('soilChart').getContext('2d');
+            if (soilChart) soilChart.destroy();
+            soilChart = new Chart(ctx, {
+                type: 'radar',
+                data: {
+                    labels: ['Nitrogen', 'pH', 'Clay %', 'Sand %', 'Silt %', 'Org. Carbon'],
+                    datasets: [{
+                        label: 'Soil Properties',
+                        data: [
+                            getVal(f.nitrogen) * 100, 
+                            getVal(f.phh2o) * 10,
+                            getVal(f.clay),
+                            getVal(f.sand),
+                            getVal(f.silt),
+                            getVal(f.soc) * 10
+                        ],
+                        backgroundColor: 'rgba(76, 175, 80, 0.2)',
+                        borderColor: 'rgba(76, 175, 80, 1)',
+                        pointBackgroundColor: 'rgba(76, 175, 80, 1)'
+                    }]
+                },
+                options: {
+                    scales: {
+                        r: {
+                            angleLines: { color: 'rgba(0,0,0,0.1)' },
+                            grid: { color: 'rgba(0,0,0,0.1)' },
+                            pointLabels: { color: 'rgba(0,0,0,0.6)' },
+                            ticks: { display: false }
+                        }
+                    },
+                    plugins: { legend: { labels: { color: '#333' } } }
+                }
+            });
+        }
+
+        async function downloadReport() {
+            if (!latestData) return;
+            try {
+                const response = await fetch('/api/v1/report', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(latestData)
+                });
+                if (!response.ok) throw new Error("Failed to generate report");
+                const blob = await response.blob();
+                const url = window.URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = 'soil_report.pdf';
+                document.body.appendChild(a);
+                a.click();
+                a.remove();
+                window.URL.revokeObjectURL(url);
+            } catch (error) {
+                console.error("Error downloading report:", error);
+                alert("Failed to download the report.");
+            }
+        }
+    </script>
+</body>
+</html>
